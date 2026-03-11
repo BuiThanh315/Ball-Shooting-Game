@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Title</title>
+</head>
+<style>
+    body {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        margin: 0;
+        align-items: center;
+        justify-content: center;
+        gap: 15px;
+    }
+
+    #gameArea {
+        background: beige;
+        border: 3px solid brown;
+        display: block;
+    }
+
+    #scoreBoard {
+        position: absolute;
+        left: 100%;
+        top: 0;
+        margin-left: 20px;
+
+        width: 140px;
+        font-family: Arial, sans-serif;
+        font-size: 22px;
+        font-weight: bold;
+        color: brown;
+        background-color: white;
+        padding: 15px;
+        border: 3px solid brown;
+        border-radius: 10px;
+        text-align: center;
+        box-shadow: 4px 4px 10px rgba(0,0,0,0.1);
+    }
+</style>
+<body>
+    <div style="position: relative">
+        <canvas id="gameArea" width="440" height="600"></canvas>
+        <div id="scoreBoard">Score: 0</div>
+    </div>
+    <button onclick="reStart()">Chơi lại</button>
+</body>
+</html>
+<script src="gun.js"></script>
+<script src="bullet.js"></script>
+<script src="ball.js"></script>
+<script>
+    let canvas = document.getElementById('gameArea');
+    let imgCt = canvas.getContext('2d');
+    let newGun = new Gun(235, 550, 125, 125, 'Cannon.png');
+    let bullets = [];
+    let staticBalls = [];
+    let colors = ['red', 'green', 'blue', 'purple'];
+    let currentColor = randomColor(), nextColor = randomColor();
+    let mouseX = 0, mouseY = 0;
+    let shotCount = 0;
+    let animationID;
+    let gameOver = false;
+    let score = 0;
+    let scoreBoard = document.getElementById('scoreBoard');
+//SỰ KIỆN DI CHUYỂN SÚNG
+    canvas.addEventListener('mousemove', function(event) {
+        let rect = canvas.getBoundingClientRect();
+        mouseX = event.clientX - rect.left;
+        mouseY = event.clientY - rect.top;
+    });
+//SỰ KIỆN BẮN ĐẠN
+    canvas.addEventListener('mousedown', function() {//Tương tác đạn và súng
+        let gunLength = newGun.width;
+        let bulletStartX = newGun.x + Math.cos(newGun.angle) * gunLength;
+        let bulletStartY = newGun.y + Math.sin(newGun.angle) * gunLength;
+
+        let bullet = new Bullet(bulletStartX, bulletStartY, newGun.angle, 10, currentColor);
+        bullets.push(bullet);
+
+        currentColor = nextColor;
+        nextColor = randomColor();
+    })
+//TẠO MÀU CHO ĐẠN VÀ BÓNG
+    function randomColor() {
+        return colors[Math.floor(Math.random() * colors.length)];
+    }
+//HIỂN THỊ MÀU VIÊN ĐẠN TIẾP THEO
+    function drawPreview() {
+        // Tọa độ tĩnh cho khu vực hiển thị bóng chờ (bạn có thể tự chỉnh lại tọa độ)
+        let previewX = 235;
+        let previewY = 550;
+
+        // Vẽ màu đạn hiện tại (sắp bắn)
+        imgCt.beginPath();
+        imgCt.arc(previewX, previewY, 20, 0, Math.PI * 2);
+        imgCt.fillStyle = currentColor;
+        imgCt.fill();
+        imgCt.closePath();
+
+        // Vẽ màu đạn chờ (viên tiếp theo)
+        imgCt.beginPath();
+        imgCt.arc(previewX + 150, previewY, 20, 0, Math.PI * 2);
+        imgCt.fillStyle = nextColor;
+        imgCt.fill();
+        imgCt.closePath();
+    }
+//TẠO CÁC HÀNG BÓNG KHI BẮT ĐẦU
+    function initStaticBalls() {
+        let rows = 3;
+        let cols = 11;
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                let rawX = 20 + c * 40 + (r % 2 === 1 ? 20 : 0);
+                let rawY = 20 + r * 35;
+
+                let gridPos = Ball.getGridPosition(rawX, rawY);
+                let ballColor = randomColor();
+
+                staticBalls.push(new Ball(gridPos.x, gridPos.y, 20, ballColor));
+            }
+        }
+    }
+//ĐIỀU KHIỂN TRÒ CHƠI
+    function gamePlay () {
+        imgCt.clearRect(0, 0, canvas.width, canvas.height);
+
+    //VẼ ĐƯỜNG GIỚI HẠN
+        imgCt.beginPath();
+        imgCt.moveTo(0, 400);
+        imgCt.lineTo(canvas.width, 400);
+        imgCt.strokeStyle = "red";
+        imgCt.lineWidth = 2;
+        imgCt.setLineDash([5, 5]);
+        imgCt.stroke();
+        imgCt.setLineDash([]);
+        imgCt.closePath();
+
+        newGun.update(mouseX, mouseY);
+        newGun.draw(imgCt);
+        if (gameOver) return;
+
+        drawPreview();
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            let b = bullets[i];
+            b.update();
+            b.draw(imgCt);
+
+            let hitTarget = b.checkHit(staticBalls);
+            let hitCeiling = (b.y - b.radius <= 0);
+
+            if (hitTarget || hitCeiling) {
+                let bombNearBy = staticBalls.find(s => s.isAlive && s.isBoom &&
+                    Math.sqrt(Math.pow(b.x - s.x, 2) + Math.pow(b.y - s.y, 2)) < (b.radius + s.radius + 10));
+
+                if (bombNearBy) {
+                    let expRadius = 45;
+                    staticBalls.forEach(ball => {
+                        if (ball.isAlive) {
+                            let dx = ball.x - bombNearBy.x;
+                            let dy = ball.y - bombNearBy.y;
+                            let distance = Math.sqrt(dx * dx + dy * dy);
+
+                            if (distance <= expRadius) {
+                                ball.isAlive = false;
+                                score += 30;
+                            }
+                        }
+                    });
+                }
+                else {
+                    let gridPos = Ball.getGridPosition(b.x, b.y);
+                    let isOccupied = staticBalls.some(s => s.isAlive && s.x === gridPos.x && s.y === gridPos.y);
+
+                    if (!isOccupied) {
+                        let newBall = new Ball(gridPos.x, gridPos.y, b.radius, b.color);
+                        staticBalls.push(newBall);
+
+                        let group = Ball.findMatchGroup(newBall, staticBalls);
+                        if (group.length >= 3) {
+                            group.forEach(ball => {
+                                ball.isAlive = false;
+                            });
+                            score += group.length * 10;
+                        }
+                    }
+                }
+                Ball.handleFloatingBalls(staticBalls);
+                bullets.splice(i, 1);
+                shotCount++;
+                if (shotCount === 5) {
+                    Ball.newBallRow(staticBalls, colors);
+                    shotCount = 0;
+                }
+            }
+        }
+        for (let i = staticBalls.length - 1; i >= 0; i--) {
+            let ball = staticBalls[i];
+            ball.update();
+            ball.draw(imgCt);
+
+            if (ball.isAlive && !ball.isFalling && (ball.y + ball.radius) >= 400) {
+                gameOver = true;
+                alert("GAME OVER!");
+            }
+
+            if (!ball.isAlive && ball.isFalling && ball.y > 600) {
+                staticBalls.splice(i, 1);
+                score += 20;
+            }
+        }
+        animationID = requestAnimationFrame(gamePlay);
+        scoreBoard.innerHTML = "Score: " + score;
+    }
+
+    initStaticBalls();
+    gamePlay();
+</script>
+
+<!--Reset trò chơi-->
+<script>
+    function reStart() {
+        cancelAnimationFrame(animationID);
+        gameOver = false;
+        shotCount = 0;
+        score = 0;
+        bullets = [];
+        staticBalls = [];
+        currentColor = randomColor();
+        nextColor = randomColor();
+        initStaticBalls();
+        gamePlay();
+    }
+</script>
